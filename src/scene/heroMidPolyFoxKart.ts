@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { ExprId, KART_SCALE, KartAnimState, VoxelKartRig } from './voxelCharacters';
+import { buildMidPolyDriver } from './midPolyDrivers';
+import { AnimalDef, ExprId, KART_SCALE, KartAnimState, VoxelKartRig } from './voxelCharacters';
 
 /**
  * Generates a procedural vulcanized rubber tire tread texture (bump + subtle roughness feel)
@@ -64,13 +65,13 @@ interface EnergySpark {
 }
 
 /**
- * Stylized mid-poly production-quality vertical-slice hero kart + Fox driver.
+ * Stylized mid-poly kart shared by every driver.
  * Preserves the exact footprint, wheel positions, forward (+Z) axis, and KART_SCALE
- * of the voxel karts so physics, camera, shield dome, and VFX align seamlessly.
+ * of the original karts so physics, camera, shield dome, and VFX align seamlessly.
  */
-export function createHeroMidPolyFoxKart(): VoxelKartRig {
+export function createHeroMidPolyKart(def: AnimalDef): VoxelKartRig {
   const group = new THREE.Group();
-  group.name = 'MidPolyHeroKart_fox';
+  group.name = `MidPolyKart_${def.id}`;
 
   const inner = new THREE.Group();
   inner.scale.setScalar(KART_SCALE);
@@ -102,7 +103,7 @@ export function createHeroMidPolyFoxKart(): VoxelKartRig {
   // --- Shared PBR Material Palette (deliberate roughness & metalness contrast) ---
   const paintOrangeMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xff6218,
+      color: def.primaryColor,
       metalness: 0.24,
       roughness: 0.26,
       clearcoat: 1.0,
@@ -112,7 +113,7 @@ export function createHeroMidPolyFoxKart(): VoxelKartRig {
   );
   const paintCreamMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0xfff5e6,
+      color: def.accentColor,
       metalness: 0.08,
       roughness: 0.28,
       clearcoat: 0.9,
@@ -235,77 +236,6 @@ export function createHeroMidPolyFoxKart(): VoxelKartRig {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       side: THREE.DoubleSide,
-    })
-  );
-
-  // Driver character materials (softer satin fur contrasting glossy kart clearcoat)
-  const furOrangeMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xf46820,
-      metalness: 0.0,
-      roughness: 0.72,
-      envMapIntensity: 0.55,
-    })
-  );
-  const furCreamMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xfff2e0,
-      metalness: 0.0,
-      roughness: 0.76,
-      envMapIntensity: 0.5,
-    })
-  );
-  const furDarkMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x2f2328,
-      metalness: 0.05,
-      roughness: 0.68,
-      envMapIntensity: 0.55,
-    })
-  );
-  const noseGlossMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: 0x161318,
-      metalness: 0.08,
-      roughness: 0.14,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-    })
-  );
-  const eyeWhiteMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-    })
-  );
-  const blushMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xff8a9d,
-      roughness: 0.85,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.68,
-    })
-  );
-  const strapLeatherMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x5c3422,
-      roughness: 0.62,
-      metalness: 0.05,
-    })
-  );
-  const scarfRedMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x0ea5e9,
-      roughness: 0.78,
-      metalness: 0.0,
-      side: THREE.DoubleSide,
-    })
-  );
-  const innerEarPinkMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xf6b89e,
-      roughness: 0.82,
-      metalness: 0.0,
     })
   );
 
@@ -827,225 +757,29 @@ export function createHeroMidPolyFoxKart(): VoxelKartRig {
   steeringWheel.add(new THREE.Mesh(swHubGeo, goldMat));
 
   // =========================================================================
-  // 2. STYLIZED MID-POLY FOX DRIVER
+  // 2. STYLIZED MID-POLY DRIVER
   // =========================================================================
-  const driverRoot = new THREE.Group();
-  driverRoot.name = 'MidPolyFoxDriver';
-  driverRoot.position.set(0, 2.6, -0.2);
-  inner.add(driverRoot);
-
-  // Torso (rounded pill-shaped upper body leaning slightly forward)
-  const bodyGroup = new THREE.Group();
-  bodyGroup.position.set(0, 2.0, -0.1);
-  driverRoot.add(bodyGroup);
-
-  const torsoGeo = trackGeo(new THREE.CapsuleGeometry(2.85, 3.0, 10, 18));
-  const torso = setShadows(new THREE.Mesh(torsoGeo, furOrangeMat));
-  torso.position.set(0, 2.8, 0);
-  torso.scale.set(1.06, 0.96, 0.92);
-  bodyGroup.add(torso);
-
-  // Cream chest bib / racing jersey front
-  const chestGeo = trackGeo(new THREE.SphereGeometry(2.35, 16, 12));
-  const chest = setShadows(new THREE.Mesh(chestGeo, furCreamMat));
-  chest.position.set(0, 2.8, 1.3);
-  chest.scale.set(0.88, 1.12, 0.62);
-  bodyGroup.add(chest);
-
-  // Neck scarf collar + animated flowing tail ribbon behind driver
-  const scarfCollarGeo = trackGeo(new THREE.TorusGeometry(2.25, 0.62, 10, 18));
-  const scarfCollar = setShadows(new THREE.Mesh(scarfCollarGeo, scarfRedMat));
-  scarfCollar.position.set(0, 5.55, 0.05);
-  scarfCollar.rotation.x = Math.PI / 2 + 0.1;
-  bodyGroup.add(scarfCollar);
-
-  const scarfSegments: THREE.Mesh[] = [];
-  const scarfSegGeo = trackGeo(new RoundedBoxGeometry(1.75, 0.34, 1.9, 2, 0.14));
-  let scarfParent: THREE.Object3D = bodyGroup;
-  for (let i = 0; i < 4; i++) {
-    const seg = new THREE.Mesh(scarfSegGeo, i % 2 === 0 ? scarfRedMat : paintCreamMat);
-    if (i === 0) {
-      seg.position.set(1.1, 5.6, -2.0);
-    } else {
-      seg.position.set(0, 0, -1.65);
-    }
-    seg.scale.set(1 - i * 0.1, 1, 1);
-    scarfParent.add(seg);
-    scarfSegments.push(seg);
-    scarfParent = seg;
-  }
-
-  // Fluffy curved mid-poly Fox tail peeking over seat back
-  const tailCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.6, -2.2),
-    new THREE.Vector3(0, 1.4, -4.8),
-    new THREE.Vector3(0, 3.8, -6.2),
-    new THREE.Vector3(0, 5.5, -5.8),
-  ]);
-  const tailBaseGeo = trackGeo(new THREE.TubeGeometry(tailCurve, 14, 1.45, 10, false));
-  const tailMesh = setShadows(new THREE.Mesh(tailBaseGeo, furOrangeMat));
-  tailMesh.scale.set(0.95, 1, 1);
-  bodyGroup.add(tailMesh);
-  const tailTipGeo = trackGeo(new THREE.SphereGeometry(1.55, 12, 10));
-  const tailTip = setShadows(new THREE.Mesh(tailTipGeo, furCreamMat));
-  tailTip.position.set(0, 5.6, -5.8);
-  tailTip.scale.set(0.9, 1.35, 0.95);
-  bodyGroup.add(tailTip);
-
-  // Seated arms reaching cleanly to the steering wheel with racing gloves
-  const driverArmGeo = trackGeo(new THREE.CapsuleGeometry(0.95, 3.2, 8, 12));
-  const gloveGeo = trackGeo(new THREE.SphereGeometry(1.18, 12, 10));
-  const armL = new THREE.Group();
-  const armR = new THREE.Group();
-  armL.position.set(-2.95, 4.4, 0.25);
-  armR.position.set(2.95, 4.4, 0.25);
-  [-1, 1].forEach((side) => {
-    const ag = side < 0 ? armL : armR;
-    const arm = setShadows(new THREE.Mesh(driverArmGeo, furOrangeMat));
-    arm.position.set(0, -1.8, 0.8);
-    arm.rotation.x = -0.9;
-    ag.add(arm);
-    const glove = setShadows(new THREE.Mesh(gloveGeo, furDarkMat));
-    glove.position.set(side * -0.5, -2.95, 2.7);
-    glove.scale.set(0.95, 0.88, 1.12);
-    ag.add(glove);
-    bodyGroup.add(ag);
+  const driver = buildMidPolyDriver(def, inner, {
+    trackGeo,
+    trackMat,
+    setShadows,
+    paintAccentMat: paintCreamMat,
+    goldMat,
+    glassVisorMat,
   });
-
-  // Sculpted Fox Head Group
-  const headGroup = new THREE.Group();
-  headGroup.position.set(0, 6.2, 0.3);
-  bodyGroup.add(headGroup);
-
-  // Smooth rounded cranium with flared fox cheeks
-  const craniumGeo = trackGeo(new THREE.SphereGeometry(4.05, 22, 16));
-  const cranium = setShadows(new THREE.Mesh(craniumGeo, furOrangeMat));
-  cranium.position.set(0, 3.2, 0);
-  cranium.scale.set(1.12, 0.96, 1.0);
-  headGroup.add(cranium);
-
-  // Sculpted cream cheek tufts
-  const cheekGeo = trackGeo(new THREE.ConeGeometry(1.9, 3.1, 10));
-  [-1, 1].forEach((side) => {
-    const cheek = setShadows(new THREE.Mesh(cheekGeo, furCreamMat));
-    cheek.position.set(side * 3.7, 2.05, 0.95);
-    cheek.rotation.z = side * -1.25;
-    cheek.rotation.x = 0.25;
-    cheek.scale.set(0.8, 1, 0.85);
-    headGroup.add(cheek);
-  });
-
-  // Protruding sculpted cream Fox snout + glossy button nose
-  const snoutGeo = trackGeo(new THREE.ConeGeometry(2.1, 3.8, 14));
-  const snout = setShadows(new THREE.Mesh(snoutGeo, furCreamMat));
-  snout.position.set(0, 1.95, 3.85);
-  snout.rotation.x = Math.PI / 2 + 0.08;
-  snout.scale.set(1.18, 1.0, 0.72);
-  headGroup.add(snout);
-
-  const buttonNoseGeo = trackGeo(new THREE.SphereGeometry(0.76, 14, 12));
-  const nose = new THREE.Mesh(buttonNoseGeo, noseGlossMat);
-  nose.position.set(0, 2.15, 5.55);
-  nose.scale.set(1.15, 0.82, 0.95);
-  headGroup.add(nose);
-
-  // Subtle smile mouth line
-  const mouthGeo = trackGeo(new THREE.TorusGeometry(0.72, 0.14, 8, 14, Math.PI));
-  const mouth = new THREE.Mesh(mouthGeo, furDarkMat);
-  mouth.position.set(0, 1.5, 4.75);
-  mouth.rotation.z = Math.PI;
-  mouth.rotation.x = 0.35;
-  headGroup.add(mouth);
-
-  // Soft blush accents on cheeks
-  const blushGeo = trackGeo(new THREE.SphereGeometry(0.72, 10, 8));
-  [-2.4, 2.4].forEach((bx) => {
-    const blush = new THREE.Mesh(blushGeo, blushMat);
-    blush.position.set(bx, 2.05, 3.3);
-    blush.scale.set(1.2, 0.65, 0.45);
-    headGroup.add(blush);
-  });
-
-  // Large Expressive Stylized Fox Ears (outer orange, dark charcoal tip, recessed pink inner)
-  const earL = new THREE.Group();
-  const earR = new THREE.Group();
-  earL.position.set(-2.5, 5.8, -0.35);
-  earR.position.set(2.5, 5.8, -0.35);
-  const earOuterGeo = trackGeo(new THREE.ConeGeometry(1.75, 4.4, 10));
-  const earTipGeo = trackGeo(new THREE.ConeGeometry(0.78, 1.85, 10));
-  const earInnerGeo = trackGeo(new THREE.ConeGeometry(1.05, 3.1, 8));
-  [-1, 1].forEach((side) => {
-    const eg = side < 0 ? earL : earR;
-    eg.rotation.z = side * -0.28;
-    eg.rotation.x = 0.12;
-    const outer = setShadows(new THREE.Mesh(earOuterGeo, furOrangeMat));
-    outer.position.y = 2.0;
-    outer.scale.set(1.0, 1.0, 0.62);
-    eg.add(outer);
-
-    const tip = setShadows(new THREE.Mesh(earTipGeo, furDarkMat));
-    tip.position.y = 3.55;
-    tip.scale.set(0.95, 1.0, 0.6);
-    eg.add(tip);
-
-    const innerEar = new THREE.Mesh(earInnerGeo, innerEarPinkMat);
-    innerEar.position.set(0, 1.65, 0.48);
-    innerEar.scale.set(0.95, 1.0, 0.35);
-    eg.add(innerEar);
-
-    headGroup.add(eg);
-  });
-
-  // Expressive 3D glossy eyes + white catchlight highlights + animated eyebrows
-  const eyeGeo = trackGeo(new THREE.SphereGeometry(0.78, 14, 12));
-  const catchGeo = trackGeo(new THREE.SphereGeometry(0.24, 8, 8));
-  const browGeo = trackGeo(new RoundedBoxGeometry(1.55, 0.34, 0.4, 2, 0.12));
-  const eyeMeshes: THREE.Mesh[] = [];
-  const browMeshes: THREE.Mesh[] = [];
-
-  [-1.65, 1.65].forEach((ex) => {
-    const eye = new THREE.Mesh(eyeGeo, noseGlossMat);
-    eye.position.set(ex, 3.35, 3.45);
-    eye.scale.set(0.86, 1.15, 0.6);
-    headGroup.add(eye);
-    eyeMeshes.push(eye);
-
-    const catchlight = new THREE.Mesh(catchGeo, eyeWhiteMat);
-    catchlight.position.set(0.26, 0.32, 0.65);
-    eye.add(catchlight);
-
-    const brow = new THREE.Mesh(browGeo, furDarkMat);
-    brow.position.set(ex, 4.45, 3.45);
-    headGroup.add(brow);
-    browMeshes.push(brow);
-  });
-
-  // Retro-Modern Aviator Racing Goggles strapped across forehead
-  const strapGeo = trackGeo(new THREE.TorusGeometry(4.12, 0.42, 10, 26));
-  const strap = new THREE.Mesh(strapGeo, strapLeatherMat);
-  strap.position.set(0, 4.85, 0.1);
-  strap.rotation.x = Math.PI / 2 - 0.16;
-  strap.scale.set(1.08, 0.98, 1.0);
-  headGroup.add(strap);
-
-  const goggleRingGeo = trackGeo(new THREE.TorusGeometry(1.32, 0.28, 10, 20));
-  const goggleLensGeo = trackGeo(new THREE.SphereGeometry(1.22, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55));
-  [-1.62, 1.62].forEach((gx) => {
-    const gg = new THREE.Group();
-    gg.position.set(gx, 5.15, 3.25);
-    gg.rotation.y = gx < 0 ? -0.26 : 0.26;
-    gg.rotation.x = -0.28;
-    const ring = new THREE.Mesh(goggleRingGeo, goldMat);
-    const lens = new THREE.Mesh(goggleLensGeo, glassVisorMat);
-    lens.rotation.x = Math.PI / 2;
-    lens.position.z = -0.25;
-    gg.add(ring, lens);
-    headGroup.add(gg);
-  });
-  const bridgeGeo = trackGeo(new RoundedBoxGeometry(1.1, 0.32, 0.34, 2, 0.1));
-  const bridge = new THREE.Mesh(bridgeGeo, goldMat);
-  bridge.position.set(0, 5.15, 3.55);
-  headGroup.add(bridge);
+  const {
+    bodyGroup,
+    headGroup,
+    armL,
+    armR,
+    earL,
+    earR,
+    tailMesh,
+    tailTip,
+    scarfSegments,
+    eyeMeshes,
+    browMeshes,
+  } = driver;
 
   // =========================================================================
   // 3. LOCAL TAPERED ENERGY SPARKS (diamond-shaped instead of cubes!)
@@ -1106,6 +840,8 @@ export function createHeroMidPolyFoxKart(): VoxelKartRig {
 
   const baseBodyY = bodyGroup.position.y;
   const baseHeadY = headGroup.position.y;
+  const baseTailTipX = tailTip.position.x;
+  const tailWag = tailTip === tailMesh ? 0.16 : 0.65;
 
   const update = (s: KartAnimState) => {
     const absSpeed = Math.min(1.4, Math.abs(s.speedRatio));
@@ -1203,7 +939,7 @@ export function createHeroMidPolyFoxKart(): VoxelKartRig {
       kLerp
     );
     tailMesh.rotation.y = Math.sin(s.time * (3.5 + absSpeed * 6)) * 0.18;
-    tailTip.position.x = Math.sin(s.time * (3.5 + absSpeed * 6)) * 0.65;
+    tailTip.position.x = baseTailTipX + Math.sin(s.time * (3.5 + absSpeed * 6)) * tailWag;
 
     // Head look-into-turn & expression reaction
     let targetExpr: ExprId = 'happy';
@@ -1333,7 +1069,7 @@ export function createHeroMidPolyFoxKart(): VoxelKartRig {
 
   return {
     group,
-    animalId: 'fox',
+    animalId: def.id,
     update,
     setExpression,
     dispose,

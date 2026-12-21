@@ -337,7 +337,7 @@ export function DriveHud({
           {pickerOpen && (
             <div
               role="listbox"
-              aria-label="Voxel Zoo drivers"
+              aria-label="Race drivers"
               className="absolute right-0 top-full mt-2 grid w-[240px] grid-cols-2 gap-1 rounded-xl border border-white/14 bg-[#0b1224]/95 p-2 shadow-2xl shadow-black/60"
             >
               {VOXEL_ANIMALS.map((animal) => {

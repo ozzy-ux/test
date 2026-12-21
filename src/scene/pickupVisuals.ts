@@ -452,12 +452,13 @@ export function createProjectileVisual(kind: 'shunt' | 'bolt' | 'mine' | 'shock'
     );
     g.add(core, halo);
   } else if (kind === 'bolt') {
-    const spear = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.38, 2.8),
-      new THREE.MeshBasicMaterial({ color: 0xfef3c7 })
-    );
+    const spearGeo = new THREE.OctahedronGeometry(0.42, 0);
+    spearGeo.scale(0.72, 0.62, 3.4);
+    const spear = new THREE.Mesh(spearGeo, new THREE.MeshBasicMaterial({ color: 0xfef3c7 }));
+    const auraGeo = new THREE.OctahedronGeometry(0.62, 0);
+    auraGeo.scale(0.85, 0.72, 3.15);
     const aura = new THREE.Mesh(
-      new THREE.BoxGeometry(0.75, 0.65, 3.4),
+      auraGeo,
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -470,10 +471,14 @@ export function createProjectileVisual(kind: 'shunt' | 'bolt' | 'mine' | 'shock'
   } else if (kind === 'mine') {
     const body = new THREE.Mesh(
       new THREE.DodecahedronGeometry(1.05, 0),
-      new THREE.MeshLambertMaterial({ color: 0x1e293b })
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        metalness: 0.55,
+        roughness: 0.38,
+      })
     );
     const beacon = new THREE.Mesh(
-      new THREE.BoxGeometry(0.72, 0.72, 0.72),
+      new THREE.OctahedronGeometry(0.48, 0),
       new THREE.MeshBasicMaterial({ color })
     );
     beacon.position.y = 1.05;

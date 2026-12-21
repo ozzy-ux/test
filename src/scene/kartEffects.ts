@@ -35,7 +35,7 @@ interface ParticleSlot {
 }
 
 /**
- * Zero-GC voxel VFX rig mounted to the scene:
+ * Zero-GC kart VFX rig mounted to the scene:
  * - Rear-wheel drift sparks (cyan -> amber -> gold when mini-turbo ready)
  * - Guardrail scrape spark burst
  * - Twin exhaust boost streaks
@@ -51,7 +51,8 @@ export function createKartEffects(): KartEffectsRig {
   const MARK_COUNT = 160;
 
   // --- 1. Drift & Wall-Scrape Sparks ---
-  const sparkGeom = new THREE.BoxGeometry(0.16, 0.16, 0.52);
+  const sparkGeom = new THREE.OctahedronGeometry(0.18, 0);
+  sparkGeom.scale(0.72, 0.72, 2.15);
   const sparkMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -75,7 +76,8 @@ export function createKartEffects(): KartEffectsRig {
   let sparkCursor = 0;
 
   // --- 2. Boost Exhaust Streaks ---
-  const streakGeom = new THREE.BoxGeometry(0.18, 0.14, 1.35);
+  const streakGeom = new THREE.CapsuleGeometry(0.09, 1.15, 3, 8);
+  streakGeom.rotateX(Math.PI / 2);
   const streakMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -137,9 +139,9 @@ export function createKartEffects(): KartEffectsRig {
   let ringLife = 0;
   const RING_MAX_LIFE = 0.42;
 
-  // --- 5. Spinning Voxel Debris & Victory Confetti Burst Pool ---
+  // --- 5. Spinning crystal debris & victory confetti burst pool ---
   const DEBRIS_COUNT = 180;
-  const debrisGeom = new THREE.BoxGeometry(0.36, 0.36, 0.36);
+  const debrisGeom = new THREE.TetrahedronGeometry(0.34, 0);
   const debrisMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
