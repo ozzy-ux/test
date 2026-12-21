@@ -446,7 +446,7 @@ export function buildWorldEnvironment(options?: { isMobile?: boolean }): WorldBu
   // --- 4d. Localized Colored Point Lights (desktop only) ---
   const ptDefs: Array<{ x: number; y: number; z: number; color: number; intensity: number; dist: number }> = [
     { x: -55 * S, y: 122 * S, z: -62 * S, color: 0xfbbf24, intensity: 1600 * S * S, dist: 230 * S },
-    { x: 165 * S, y: 48 * S, z: -22 * S, color: 0x22d3ee, intensity: 1250 * S * S, dist: 195 * S },
+    { x: 176 * S, y: 36 * S, z: -8 * S, color: 0x22d3ee, intensity: 420 * S * S, dist: 120 * S },
     { x: -102 * S, y: 68 * S, z: -210 * S, color: 0xf59e0b, intensity: 1050 * S * S, dist: 180 * S },
   ];
   const pointLights: THREE.PointLight[] = [];
@@ -553,7 +553,7 @@ export function buildWorldEnvironment(options?: { isMobile?: boolean }): WorldBu
     new THREE.MeshBasicMaterial({
       color: 0xdff9ff,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.55,
       depthWrite: false,
     })
   );
