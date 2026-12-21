@@ -41,6 +41,7 @@ export interface MidPolyIslandResources {
   waterfallShaderMat: THREE.ShaderMaterial;
   foamMat: THREE.ShaderMaterial;
   satTetherMat: THREE.MeshBasicMaterial;
+  contactShadowMat: THREE.MeshBasicMaterial;
   tuftMats: THREE.MeshStandardMaterial[];
   crystalGlowUniform: { value: number };
   geoms: {
@@ -54,6 +55,7 @@ export interface MidPolyIslandResources {
     pineCanopyGeo: THREE.BufferGeometry;
     leafCanopyGeo: THREE.BufferGeometry;
     blossomCanopyGeo: THREE.BufferGeometry;
+    contactShadowGeo: THREE.BufferGeometry;
   };
   applyMood: (mood: LightingMood) => void;
   update: (time: number) => void;
@@ -533,6 +535,31 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
     opacity: 0.3,
   });
 
+  const contactCanvas = document.createElement('canvas');
+  contactCanvas.width = 64;
+  contactCanvas.height = 64;
+  const contactCtx = contactCanvas.getContext('2d');
+  if (contactCtx) {
+    const grad = contactCtx.createRadialGradient(32, 32, 5, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(10, 14, 12, 0.5)');
+    grad.addColorStop(0.6, 'rgba(10, 14, 12, 0.2)');
+    grad.addColorStop(1, 'rgba(10, 14, 12, 0)');
+    contactCtx.fillStyle = grad;
+    contactCtx.fillRect(0, 0, 64, 64);
+  }
+  const contactTex = new THREE.CanvasTexture(contactCanvas);
+  contactTex.colorSpace = THREE.SRGBColorSpace;
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: contactTex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
+  });
+  const contactShadowGeo = new THREE.PlaneGeometry(1, 1);
+  contactShadowGeo.rotateX(-Math.PI / 2);
+
   const petalColors = [0x6da14c, 0x5c9142, 0xf8b9ac, 0xfde68a];
   const tuftMats = petalColors.map(
     (hex) =>
@@ -592,6 +619,7 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
     waterfallShaderMat,
     foamMat,
     satTetherMat,
+    contactShadowMat,
     ...tuftMats,
   ];
   const allGeoms: THREE.BufferGeometry[] = [
@@ -605,6 +633,7 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
     pineCanopyGeo,
     leafCanopyGeo,
     blossomCanopyGeo,
+    contactShadowGeo,
   ];
 
   const applyMood = (mood: LightingMood) => {
@@ -625,6 +654,7 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
   const dispose = () => {
     allGeoms.forEach((g) => g.dispose());
     allMaterials.forEach((m) => m.dispose());
+    contactTex.dispose();
     surfaceMaps.dispose();
   };
 
@@ -641,6 +671,7 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
     waterfallShaderMat,
     foamMat,
     satTetherMat,
+    contactShadowMat,
     tuftMats,
     crystalGlowUniform,
     geoms: {
@@ -654,6 +685,7 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
       pineCanopyGeo,
       leafCanopyGeo,
       blossomCanopyGeo,
+      contactShadowGeo,
     },
     applyMood,
     update,
@@ -1473,6 +1505,12 @@ export function buildHeroMidPolyIsland(
     tree.position.set(tx, ty - 0.35, tz);
     tree.rotation.y = rng() * Math.PI * 2;
     group.add(tree);
+    const contact = new THREE.Mesh(res.geoms.contactShadowGeo, res.contactShadowMat);
+    const contactScale = 3.4 * sc;
+    contact.position.set(tx, ty + 0.05, tz);
+    contact.scale.set(contactScale, 1, contactScale * 0.86);
+    contact.renderOrder = 1;
+    group.add(contact);
     placedTrees++;
   }
 

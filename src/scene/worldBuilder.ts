@@ -806,7 +806,7 @@ export function buildWorldEnvironment(options?: { isMobile?: boolean }): WorldBu
   const applyMood = (mood: LightingMood) => {
     const cfg = LIGHTING_MOODS[mood];
     cloudMat.color.setHex(cfg.cloudTint);
-    seaMat.color.setHex(cfg.cloudTint).multiplyScalar(mood === 'daybreak' ? 0.94 : 0.86);
+    seaMat.color.setHex(cfg.cloudTint).multiplyScalar(mood === 'daybreak' ? 0.9 : mood === 'starlight' ? 0.62 : 0.86);
     beamMat.uniforms.uColor.value.setHex(
       mood === 'daybreak' ? 0xfff0d0 : mood === 'starlight' ? 0x4cc9ff : 0xffccb0
     );

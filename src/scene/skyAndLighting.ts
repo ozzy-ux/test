@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { WORLD_SCALE } from './trackMath';
 
 export type LightingMood = 'twilight' | 'daybreak' | 'starlight';
@@ -53,7 +52,7 @@ export const LIGHTING_MOODS: Record<LightingMood, MoodConfig> = {
     rimColor: 0x6ce0ff,
     rimIntensity: 0.72,
     exposure: 0.94,
-    envIntensity: 0.36,
+    envIntensity: 0.52,
     bloomStrength: 0.16,
     bloomThreshold: 1.55,
     cloudTint: 0xdfbfd0,
@@ -64,23 +63,23 @@ export const LIGHTING_MOODS: Record<LightingMood, MoodConfig> = {
     label: 'Daybreak',
     zenithColor: 0x1653a6,
     midSkyColor: 0x459be0,
-    horizonColor: 0xffd19c,
-    nadirColor: 0x7cb8db,
+    horizonColor: 0xf3d0ae,
+    nadirColor: 0x8ebfd8,
     sunColor: 0xfff0c4,
-    sunDir: [0.55, 0.36, -0.75],
-    sunSize: 0.05,
+    sunDir: [0.55, 0.42, -0.75],
+    sunSize: 0.046,
     starIntensity: 0.0,
-    fogColor: 0xaad3ed,
-    fogDensity: 0.00084 / WORLD_SCALE,
-    keyColor: 0xffebc0,
-    keyIntensity: 2.35,
-    hemiSky: 0xc8e4ff,
-    hemiGround: 0x7898b8,
-    hemiIntensity: 0.88,
-    rimColor: 0x7ce8ff,
-    rimIntensity: 0.52,
-    exposure: 0.86,
-    envIntensity: 0.4,
+    fogColor: 0xb9d8ee,
+    fogDensity: 0.00062 / WORLD_SCALE,
+    keyColor: 0xffe6b8,
+    keyIntensity: 2.85,
+    hemiSky: 0xd4ebff,
+    hemiGround: 0x6d88a4,
+    hemiIntensity: 0.68,
+    rimColor: 0x8adfff,
+    rimIntensity: 0.46,
+    exposure: 0.9,
+    envIntensity: 0.64,
     bloomStrength: 0.1,
     bloomThreshold: 1.65,
     cloudTint: 0xd8e4f2,
@@ -91,26 +90,26 @@ export const LIGHTING_MOODS: Record<LightingMood, MoodConfig> = {
     label: 'Starlight',
     zenithColor: 0x071026,
     midSkyColor: 0x11244d,
-    horizonColor: 0x23557a,
-    nadirColor: 0x0d1c36,
-    sunColor: 0xcbeeff,
-    sunDir: [-0.48, 0.46, -0.74],
-    sunSize: 0.042,
+    horizonColor: 0x2d6284,
+    nadirColor: 0x081426,
+    sunColor: 0xd7f3ff,
+    sunDir: [-0.48, 0.5, -0.74],
+    sunSize: 0.038,
     starIntensity: 1.0,
-    fogColor: 0x173252,
-    fogDensity: 0.00105 / WORLD_SCALE,
-    keyColor: 0xa6d2ff,
-    keyIntensity: 1.55,
-    hemiSky: 0x78a0e0,
-    hemiGround: 0x3b527a,
-    hemiIntensity: 0.82,
-    rimColor: 0x45e6ff,
-    rimIntensity: 0.85,
-    exposure: 1.0,
-    envIntensity: 0.32,
-    bloomStrength: 0.22,
-    bloomThreshold: 1.45,
-    cloudTint: 0x526e98,
+    fogColor: 0x102844,
+    fogDensity: 0.00078 / WORLD_SCALE,
+    keyColor: 0xc5e4ff,
+    keyIntensity: 2.05,
+    hemiSky: 0x8eb4ea,
+    hemiGround: 0x24344f,
+    hemiIntensity: 0.64,
+    rimColor: 0x62ecff,
+    rimIntensity: 0.7,
+    exposure: 0.98,
+    envIntensity: 0.5,
+    bloomStrength: 0.2,
+    bloomThreshold: 1.5,
+    cloudTint: 0x3d587c,
     crystalEmissive: 0.88,
     waterfallGlow: 1.0,
   },
@@ -160,15 +159,15 @@ const SKY_FRAG = `
     vec3 d = normalize(vWorldDir);
     float y = d.y;
 
-    // Multi-stop sky gradient
+    // Multi-stop sky gradient with a wide horizon blend
     vec3 col;
     if (y >= 0.0) {
-      float tMid = smoothstep(0.0, 0.28, y);
-      float tZen = smoothstep(0.22, 0.88, y);
+      float tMid = smoothstep(0.0, 0.46, y);
+      float tZen = smoothstep(0.28, 0.92, y);
       col = mix(uHorizon, uMid, tMid);
       col = mix(col, uZenith, tZen);
     } else {
-      float tNad = smoothstep(0.0, -0.45, y);
+      float tNad = smoothstep(0.0, -0.55, y);
       col = mix(uHorizon, uNadir, tNad);
     }
 
@@ -178,20 +177,26 @@ const SKY_FRAG = `
     float halo = pow(sunDot, 10.0) * 0.42 + pow(sunDot, 64.0) * 0.35;
     col += uSunColor * halo;
 
-    // Crisp voxel-pixelated sun/moon disc for stylistic cohesion
-    vec3 qDir = floor(d * 95.0) / 95.0;
-    float discDist = length(normalize(qDir) - sd);
-    float disc = 1.0 - smoothstep(uSunSize * 0.88, uSunSize * 1.02, discDist);
-    col = mix(col, uSunColor * 1.35, disc);
+    // Smooth sun or moon disc with a soft limb
+    float discDist = length(d - sd);
+    float disc = 1.0 - smoothstep(uSunSize * 0.72, uSunSize * 1.18, discDist);
+    float core = 1.0 - smoothstep(0.0, uSunSize * 0.55, discDist);
+    col = mix(col, uSunColor * (1.2 + core * 0.55), disc);
 
-    // Subtle voxel stars in upper sky (twilight & starlight)
+    // Round stars in the upper sky (twilight and starlight)
     if (uStars > 0.01 && y > 0.04) {
-      vec3 cell = floor(d * 180.0);
+      vec3 scaled = d * 210.0;
+      vec3 cell = floor(scaled);
+      vec3 local = fract(scaled) - 0.5;
       float rnd = hash31(cell);
-      if (rnd > 0.992) {
-        float twinkle = 0.65 + 0.35 * sin(uTime * 2.1 + rnd * 120.0);
+      if (rnd > 0.978) {
+        vec3 offset = vec3(hash31(cell + 1.7), hash31(cell + 4.2), hash31(cell + 8.1)) - 0.5;
+        float starDist = length(local - offset * 0.55);
+        float star = 1.0 - smoothstep(0.04, 0.14, starDist);
+        float twinkle = 0.72 + 0.28 * sin(uTime * 2.1 + rnd * 120.0);
         float horizonFade = smoothstep(0.04, 0.35, y);
-        col += vec3(0.88, 0.94, 1.0) * uStars * horizonFade * twinkle * 0.85;
+        float brightness = 0.7 + rnd * 0.8;
+        col += vec3(0.9, 0.95, 1.0) * star * uStars * horizonFade * twinkle * brightness;
       }
     }
 
@@ -208,6 +213,42 @@ const SKY_FRAG = `
   }
 `;
 
+const SKY_ENV_FRAG = SKY_FRAG.replace('#include <tonemapping_fragment>', '').replace(
+  '#include <colorspace_fragment>',
+  ''
+);
+
+function bakeSkyEnvironment(
+  pmremGenerator: THREE.PMREMGenerator,
+  cfg: (typeof LIGHTING_MOODS)[LightingMood]
+): THREE.WebGLRenderTarget {
+  const envScene = new THREE.Scene();
+  const envGeo = new THREE.SphereGeometry(12, 24, 16);
+  const envMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uZenith: { value: new THREE.Color(cfg.zenithColor) },
+      uMid: { value: new THREE.Color(cfg.midSkyColor) },
+      uHorizon: { value: new THREE.Color(cfg.horizonColor) },
+      uNadir: { value: new THREE.Color(cfg.nadirColor) },
+      uSunColor: { value: new THREE.Color(cfg.sunColor) },
+      uSunDir: { value: new THREE.Vector3(...cfg.sunDir).normalize() },
+      uSunSize: { value: cfg.sunSize },
+      uStars: { value: cfg.starIntensity * 0.35 },
+      uTime: { value: 0 },
+    },
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_ENV_FRAG,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  envScene.add(new THREE.Mesh(envGeo, envMat));
+  const rt = pmremGenerator.fromScene(envScene, 0.02);
+  envGeo.dispose();
+  envMat.dispose();
+  return rt;
+}
+
 export function createSkyAndLighting(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
@@ -216,14 +257,11 @@ export function createSkyAndLighting(
 ): SkyAndLightingRig {
   const m = LIGHTING_MOODS[initialMood];
 
-  // Zero-dependency procedural studio environment map for glossy clearcoat, chrome, and rims
+  // Sky-colored probe so paint, bronze, and water reflect the active mood
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
-  const roomEnv = new RoomEnvironment();
-  const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+  let envRT = bakeSkyEnvironment(pmremGenerator, m);
   scene.environment = envRT.texture;
   scene.environmentIntensity = m.envIntensity;
-  roomEnv.dispose();
-  pmremGenerator.dispose();
 
   const skyGeo = new THREE.SphereGeometry(2800, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
@@ -324,6 +362,9 @@ export function createSkyAndLighting(
     rimLight.intensity = cfg.rimIntensity;
     rimLight.position.set(-cfg.sunDir[0] * 360, 140, -cfg.sunDir[2] * 360);
 
+    envRT.dispose();
+    envRT = bakeSkyEnvironment(pmremGenerator, cfg);
+    scene.environment = envRT.texture;
     scene.environmentIntensity = cfg.envIntensity;
     r.toneMappingExposure = cfg.exposure;
   };
@@ -345,6 +386,7 @@ export function createSkyAndLighting(
       skyGeo.dispose();
       skyMat.dispose();
       envRT.dispose();
+      pmremGenerator.dispose();
       if (scene.environment === envRT.texture) {
         scene.environment = null;
       }

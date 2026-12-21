@@ -528,9 +528,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   const railColCoral = new THREE.Color(0xf97316);
 
   for (const side of [-1, 1]) {
-    const cx = side * (halfW + 0.34);
-    const inX = cx - 0.12;
-    const outX = cx + 0.12;
+    const cx = side * (halfW + 0.28);
+    const inX = cx - 0.055;
+    const outX = cx + 0.055;
     const addColoredStrip = (samplePair: (f: TrackFrame) => [THREE.Vector3, THREE.Vector3], flip: boolean) => {
       const startVert = railPosArr.length / 3;
       for (let i = 0; i <= SEGMENTS; i++) {
@@ -551,9 +551,9 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
         }
       }
     };
-    addColoredStrip((f) => [makePt(f, inX, 0.08), makePt(f, outX, 0.08)], false);
-    addColoredStrip((f) => [makePt(f, inX, 0.08), makePt(f, inX, -0.22)], true);
-    addColoredStrip((f) => [makePt(f, outX, -0.22), makePt(f, outX, 0.08)], true);
+    addColoredStrip((f) => [makePt(f, inX, 0.7), makePt(f, outX, 0.7)], false);
+    addColoredStrip((f) => [makePt(f, inX, 0.7), makePt(f, inX, 0.6)], true);
+    addColoredStrip((f) => [makePt(f, outX, 0.6), makePt(f, outX, 0.7)], true);
   }
   const railRibbonGeom = trackGeo(new THREE.BufferGeometry());
   railRibbonGeom.setAttribute('position', new THREE.Float32BufferAttribute(railPosArr, 3));
@@ -564,6 +564,92 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   const railsMesh = new THREE.Mesh(railRibbonGeom, cyanRailMat);
   railsMesh.name = 'TrackGuardrailEnergy';
   group.add(railsMesh);
+
+  // Physical stone curb with a bronze cap, so the edge reads as a real rail
+  const curbPos: number[] = [];
+  const curbUv: number[] = [];
+  const curbIdx: number[] = [];
+  const addCurbStrip = (samplePair: (f: TrackFrame) => [THREE.Vector3, THREE.Vector3], flip: boolean) => {
+    const startVert = curbPos.length / 3;
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const f = frames[i % SEGMENTS];
+      const [a, b] = samplePair(f);
+      curbPos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      const v = (i / SEGMENTS) * (meta.totalLengthMeters / 8);
+      curbUv.push(0, v, 1, v);
+      if (i < SEGMENTS) {
+        const i0 = startVert + i * 2;
+        const i1 = i0 + 1;
+        const i2 = i0 + 2;
+        const i3 = i0 + 3;
+        if (flip) curbIdx.push(i0, i2, i1, i1, i2, i3);
+        else curbIdx.push(i0, i1, i2, i1, i3, i2);
+      }
+    }
+  };
+  for (const side of [-1, 1]) {
+    const inner = side * (halfW + 0.02);
+    const outer = side * (halfW + 0.5);
+    if (side === 1) {
+      addCurbStrip((f) => [makePt(f, inner, 0.02), makePt(f, inner, 0.58)], true);
+      addCurbStrip((f) => [makePt(f, inner, 0.58), makePt(f, outer, 0.58)], false);
+      addCurbStrip((f) => [makePt(f, outer, 0.58), makePt(f, outer, 0.02)], false);
+    } else {
+      addCurbStrip((f) => [makePt(f, inner, 0.58), makePt(f, inner, 0.02)], true);
+      addCurbStrip((f) => [makePt(f, outer, 0.58), makePt(f, inner, 0.58)], false);
+      addCurbStrip((f) => [makePt(f, outer, 0.02), makePt(f, outer, 0.58)], false);
+    }
+  }
+  const curbGeom = trackGeo(new THREE.BufferGeometry());
+  curbGeom.setAttribute('position', new THREE.Float32BufferAttribute(curbPos, 3));
+  curbGeom.setAttribute('uv', new THREE.Float32BufferAttribute(curbUv, 2));
+  curbGeom.setIndex(curbIdx);
+  curbGeom.computeVertexNormals();
+  const curbMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: textures.deckSideAlbedo,
+      normalMap: textures.deckSideNormal,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.74,
+      metalness: 0.05,
+      envMapIntensity: 0.28,
+    })
+  );
+  const curbMesh = setShadows(new THREE.Mesh(curbGeom, curbMat), true, true);
+  curbMesh.name = 'TrackStoneCurb';
+  group.add(curbMesh);
+
+  const capPos: number[] = [];
+  const capIdx: number[] = [];
+  const addCapStrip = (samplePair: (f: TrackFrame) => [THREE.Vector3, THREE.Vector3]) => {
+    const startVert = capPos.length / 3;
+    for (let i = 0; i <= SEGMENTS; i++) {
+      const f = frames[i % SEGMENTS];
+      const [a, b] = samplePair(f);
+      capPos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      if (i < SEGMENTS) {
+        const i0 = startVert + i * 2;
+        const i1 = i0 + 1;
+        const i2 = i0 + 2;
+        const i3 = i0 + 3;
+        capIdx.push(i0, i1, i2, i1, i3, i2);
+      }
+    }
+  };
+  for (const side of [-1, 1]) {
+    const inner = side * (halfW + 0.02);
+    const outer = side * (halfW + 0.5);
+    if (side === 1) addCapStrip((f) => [makePt(f, inner, 0.62), makePt(f, outer, 0.62)]);
+    else addCapStrip((f) => [makePt(f, outer, 0.62), makePt(f, inner, 0.62)]);
+  }
+  const capGeom = trackGeo(new THREE.BufferGeometry());
+  capGeom.setAttribute('position', new THREE.Float32BufferAttribute(capPos, 3));
+  capGeom.setIndex(capIdx);
+  capGeom.computeVertexNormals();
+  const capMesh = setShadows(new THREE.Mesh(capGeom, goldTrimMat), false, true);
+  capMesh.name = 'TrackCurbCap';
+  group.add(capMesh);
 
   // --- 4. Instanced Sculpted Underside Structural Ribs & Turned Temple Lanterns ---
   const ribProfile = new THREE.Shape();
@@ -690,6 +776,61 @@ export function buildRaceTrack(textures: ProceduralTextureSet): TrackBuildResult
   lampCapsMesh.computeBoundingSphere();
   lampHeadsMesh.computeBoundingSphere();
   group.add(ribsMesh, lampPostsMesh, lampCapsMesh, lampHeadsMesh);
+
+  // Soft contact darkening where lantern posts meet the deck
+  const contactCanvas = document.createElement('canvas');
+  contactCanvas.width = 64;
+  contactCanvas.height = 64;
+  const contactCtx = contactCanvas.getContext('2d');
+  if (contactCtx) {
+    const grad = contactCtx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(8, 10, 18, 0.55)');
+    grad.addColorStop(0.55, 'rgba(8, 10, 18, 0.22)');
+    grad.addColorStop(1, 'rgba(8, 10, 18, 0)');
+    contactCtx.fillStyle = grad;
+    contactCtx.fillRect(0, 0, 64, 64);
+  }
+  const contactTex = new THREE.CanvasTexture(contactCanvas);
+  contactTex.colorSpace = THREE.SRGBColorSpace;
+  const contactGeo = trackGeo(new THREE.PlaneGeometry(2.3, 2.3));
+  contactGeo.rotateX(-Math.PI / 2);
+  const contactMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: contactTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -2,
+    })
+  );
+  const contactMesh = new THREE.InstancedMesh(contactGeo, contactMat, Math.max(1, li));
+  contactMesh.name = 'TrackLanternContact';
+  contactMesh.frustumCulled = false;
+  let ci = 0;
+  for (let i = 0; i < SEGMENTS && ci < li; i++) {
+    if (i % lampStride !== 0 || isInTunnel(i / SEGMENTS, 0.012)) continue;
+    const f = frames[i];
+    rightV.set(f.binormal.x, f.binormal.y, f.binormal.z);
+    upV.set(f.normal.x, f.normal.y, f.normal.z);
+    fwdV.set(-f.tangent.x, -f.tangent.y, -f.tangent.z);
+    basisM.makeBasis(rightV, upV, fwdV);
+    instQuat.setFromRotationMatrix(basisM);
+    for (const side of [-1, 1]) {
+      if (ci >= li) break;
+      const ox = side * (halfW + 0.55);
+      instPos.set(
+        f.position.x + f.binormal.x * ox + f.normal.x * 0.05,
+        f.position.y + f.binormal.y * ox + f.normal.y * 0.05,
+        f.position.z + f.binormal.z * ox + f.normal.z * 0.05
+      );
+      instMat4.compose(instPos, instQuat, instScale);
+      contactMesh.setMatrixAt(ci++, instMat4);
+    }
+  }
+  contactMesh.count = ci;
+  contactMesh.instanceMatrix.needsUpdate = true;
+  group.add(contactMesh);
 
   // --- 5. Start / Finish Line Road Decal (curved flush onto spline) ---
   const startFrame = sampleTrackAt(0.04);
