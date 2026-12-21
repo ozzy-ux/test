@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createSeededRandom, fbm2D, pick, range } from './seededRandom';
 import { LIGHTING_MOODS, LightingMood } from './skyAndLighting';
+import { createIslandSurfaceTextures, IslandSurfaceTextures } from './textures';
 
 export interface CrystalPalette {
   base: number;
@@ -38,17 +39,21 @@ export interface MidPolyIslandResources {
   crystalMat: THREE.MeshStandardMaterial;
   poolMat: THREE.ShaderMaterial;
   waterfallShaderMat: THREE.ShaderMaterial;
-  veilMat: THREE.MeshBasicMaterial;
+  foamMat: THREE.ShaderMaterial;
   satTetherMat: THREE.MeshBasicMaterial;
   tuftMats: THREE.MeshStandardMaterial[];
   crystalGlowUniform: { value: number };
   geoms: {
-    drapeGeo: THREE.BufferGeometry;
     satRockGeo: THREE.BufferGeometry;
     collarGeo: THREE.BufferGeometry;
     rockGeo: THREE.BufferGeometry;
-    tuftGeo: THREE.BufferGeometry;
+    shelfRockGeo: THREE.BufferGeometry;
     relicGeo: THREE.BufferGeometry;
+    trunkGeo: THREE.BufferGeometry;
+    blossomTrunkGeo: THREE.BufferGeometry;
+    pineCanopyGeo: THREE.BufferGeometry;
+    leafCanopyGeo: THREE.BufferGeometry;
+    blossomCanopyGeo: THREE.BufferGeometry;
   };
   applyMood: (mood: LightingMood) => void;
   update: (time: number) => void;
@@ -64,6 +69,11 @@ export interface HeroMidPolyIslandResult {
   applyMood: (mood: LightingMood) => void;
   update: (time: number) => void;
   dispose: () => void;
+}
+
+function smoothstep01(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
 
 const DEFAULT_CYAN_PALETTE: CrystalPalette = {
@@ -112,19 +122,62 @@ const SMOOTH_FALL_FRAG = `
     // Aerated horizontal foam waves descending through the plunge
     float wave = smoothstep(0.62, 0.94, vnoise(vec2(vUv.x * 8.0, vUv.y * 14.0 + uTime * 2.8)));
 
-    // Crisp curved foam crest at spill lip & graceful mist fade at bottom
-    float topFoam = smoothstep(0.84, 0.99, vUv.y);
-    float lipHighlight = smoothstep(0.92, 0.985, vUv.y);
-    float sideFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-    float bottomFade = smoothstep(0.0, 0.28, vUv.y);
+    // Crisp curved foam crest at spill lip, broken mid-fall, and impact foam at the plunge
+    float topFoam = smoothstep(0.78, 0.98, vUv.y);
+    float lipHighlight = smoothstep(0.9, 0.99, vUv.y);
+    float sideFade = smoothstep(0.0, 0.1, vUv.x) * smoothstep(1.0, 0.9, vUv.x);
+    float impactFoam = smoothstep(0.22, 0.02, vUv.y);
+    float midBand = smoothstep(0.16, 0.34, vUv.y) * smoothstep(0.86, 0.6, vUv.y);
+    float strandGap = smoothstep(0.28, 0.62, abs(sin(vUv.x * 7.0 + vnoise(vec2(vUv.x * 2.4, uTime * 0.35)) * 1.6)));
+    float broken = mix(1.0, strandGap, midBand * 0.92);
 
     float pulse = 0.9 + 0.1 * sin(vUv.y * 9.0 + uTime * 2.2);
     vec3 col = mix(uDeep, uBright, streak * 0.78 + 0.15);
-    col = mix(col, uFoam, topFoam * 0.75 + wave * 0.38 + lipHighlight * 0.45);
+    col = mix(col, uFoam, topFoam * 0.82 + wave * 0.38 + lipHighlight * 0.5 + impactFoam * 0.7);
     col *= pulse * uGlow;
 
-    float alpha = (0.72 + streak * 0.24 + topFoam * 0.18) * sideFade * bottomFade;
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
+    float alpha = (0.78 + streak * 0.18 + topFoam * 0.16 + impactFoam * 0.12) * sideFade * broken;
+    alpha *= mix(0.82, 1.0, smoothstep(0.0, 0.06, vUv.y));
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.97));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+const FOAM_VERT = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const FOAM_FRAG = `
+  uniform float uTime;
+  uniform float uGlow;
+  varying vec2 vUv;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash(i);
+    float b = hash(i + vec2(1.0, 0.0));
+    float c = hash(i + vec2(0.0, 1.0));
+    float d = hash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  void main() {
+    float n = vnoise(vec2(vUv.x * 10.0, vUv.y * 6.0 - uTime * 1.8));
+    float edge = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.72, vUv.y);
+    float side = smoothstep(0.0, 0.08, vUv.x) * smoothstep(1.0, 0.92, vUv.x);
+    vec3 col = mix(vec3(0.72, 0.9, 0.96), vec3(0.95, 0.99, 1.0), n) * uGlow;
+    float alpha = (0.42 + n * 0.5) * edge * side;
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -226,18 +279,163 @@ export function buildHexCrystalGeometry(
  * Shared PBR material & base geometry pool reused across all hero, mid, and horizon islands
  * so the entire archipelago shares shader programs and batches into minimal draw calls.
  */
+function paintCanopyGeometry(geo: THREE.BufferGeometry, baseHex: number, tipHex: number): THREE.BufferGeometry {
+  const base = new THREE.Color(baseHex);
+  const tip = new THREE.Color(tipHex);
+  const pos = geo.getAttribute('position');
+  const cols = new Float32Array(pos.count * 3);
+  const tmp = new THREE.Color();
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    minY = Math.min(minY, pos.getY(i));
+    maxY = Math.max(maxY, pos.getY(i));
+  }
+  const span = Math.max(0.001, maxY - minY);
+  for (let i = 0; i < pos.count; i++) {
+    const t = (pos.getY(i) - minY) / span;
+    tmp.copy(base).lerp(tip, 0.25 + t * 0.75);
+    cols[i * 3] = tmp.r;
+    cols[i * 3 + 1] = tmp.g;
+    cols[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return geo;
+}
+
+function applyIslandTerrainShading(mat: THREE.MeshStandardMaterial, maps: IslandSurfaceTextures) {
+  mat.customProgramCacheKey = () => 'island-terrain-triplanar-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGrassAlbedo = { value: maps.grassAlbedo };
+    shader.uniforms.uGrassNormal = { value: maps.grassNormal };
+    shader.uniforms.uGrassRough = { value: maps.grassRoughness };
+    shader.uniforms.uRockAlbedo = { value: maps.rockAlbedo };
+    shader.uniforms.uRockNormal = { value: maps.rockNormal };
+    shader.uniforms.uRockRough = { value: maps.rockRoughness };
+    shader.uniforms.uGrassScale = { value: 0.048 };
+    shader.uniforms.uRockScale = { value: 0.032 };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vIslandPos;
+        varying vec3 vIslandNrm;`
+      )
+      .replace(
+        '#include <defaultnormal_vertex>',
+        `#include <defaultnormal_vertex>
+        vIslandNrm = normalize(mat3(modelMatrix) * objectNormal);`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vIslandPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uGrassAlbedo;
+        uniform sampler2D uGrassNormal;
+        uniform sampler2D uGrassRough;
+        uniform sampler2D uRockAlbedo;
+        uniform sampler2D uRockNormal;
+        uniform sampler2D uRockRough;
+        uniform float uGrassScale;
+        uniform float uRockScale;
+        varying vec3 vIslandPos;
+        varying vec3 vIslandNrm;
+        vec3 islandWeights(vec3 n) {
+          vec3 w = pow(abs(n), vec3(4.0));
+          return w / max(1e-4, w.x + w.y + w.z);
+        }
+        vec4 islandTriplanar(sampler2D tex, vec3 p, vec3 w, float scale) {
+          vec4 cx = texture2D(tex, p.zy * scale);
+          vec4 cy = texture2D(tex, p.xz * scale);
+          vec4 cz = texture2D(tex, p.xy * scale);
+          return cx * w.x + cy * w.y + cz * w.z;
+        }
+        vec3 islandTriNormal(sampler2D tex, vec3 p, vec3 w, float scale) {
+          vec3 nx = texture2D(tex, p.zy * scale).xyz * 2.0 - 1.0;
+          vec3 ny = texture2D(tex, p.xz * scale).xyz * 2.0 - 1.0;
+          vec3 nz = texture2D(tex, p.xy * scale).xyz * 2.0 - 1.0;
+          nx = vec3(nx.z, nx.y, nx.x);
+          ny = vec3(ny.x, ny.z, ny.y);
+          nz = vec3(nz.x, nz.y, nz.z);
+          return normalize(nx * w.x + ny * w.y + nz * w.z);
+        }
+        float islandGrassAmount(vec3 vertexCol) {
+          float up = smoothstep(0.22, 0.62, normalize(vIslandNrm).y);
+          float green = smoothstep(0.02, 0.12, vertexCol.g - vertexCol.r);
+          return up * green;
+        }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        {
+          vec3 w = islandWeights(normalize(vIslandNrm));
+          #ifdef USE_COLOR
+            float grassAmt = islandGrassAmount(vColor.rgb);
+          #else
+            float grassAmt = 0.0;
+          #endif
+          vec3 grassCol = islandTriplanar(uGrassAlbedo, vIslandPos, w, uGrassScale).rgb;
+          vec3 rockCol = islandTriplanar(uRockAlbedo, vIslandPos, w, uRockScale).rgb;
+          diffuseColor.rgb *= mix(rockCol, grassCol, grassAmt);
+        }`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        {
+          vec3 w = islandWeights(normalize(vIslandNrm));
+          #ifdef USE_COLOR
+            float grassAmt = islandGrassAmount(vColor.rgb);
+          #else
+            float grassAmt = 0.0;
+          #endif
+          float grassR = islandTriplanar(uGrassRough, vIslandPos, w, uGrassScale).g;
+          float rockR = islandTriplanar(uRockRough, vIslandPos, w, uRockScale).g;
+          roughnessFactor = clamp(roughnessFactor * mix(rockR, grassR, grassAmt), 0.35, 1.0);
+        }`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          vec3 w = islandWeights(normalize(vIslandNrm));
+          #ifdef USE_COLOR
+            float grassAmt = islandGrassAmount(vColor.rgb);
+          #else
+            float grassAmt = 0.0;
+          #endif
+          vec3 nGrass = islandTriNormal(uGrassNormal, vIslandPos, w, uGrassScale);
+          vec3 nRock = islandTriNormal(uRockNormal, vIslandPos, w, uRockScale);
+          vec3 nDet = normalize(mix(nRock, nGrass, grassAmt));
+          vec3 worldN = normalize(mix(normalize(vIslandNrm), nDet, 0.28));
+          normal = normalize((viewMatrix * vec4(worldN, 0.0)).xyz);
+        }`
+      );
+  };
+}
+
 export function createMidPolyIslandResources(): MidPolyIslandResources {
+  const surfaceMaps = createIslandSurfaceTextures();
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    flatShading: true,
-    roughness: 0.84,
+    flatShading: false,
+    roughness: 0.9,
     metalness: 0.03,
     envMapIntensity: 0.24,
   });
+  applyIslandTerrainShading(terrainMat, surfaceMaps);
   const foliageMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    flatShading: true,
-    roughness: 0.78,
+    flatShading: false,
+    roughness: 0.82,
     metalness: 0.02,
     envMapIntensity: 0.22,
   });
@@ -317,11 +515,14 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
     depthWrite: false,
   });
 
-  const veilMat = new THREE.MeshBasicMaterial({
-    color: 0x38e8ff,
+  const foamMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uGlow: { value: 0.9 },
+    },
+    vertexShader: FOAM_VERT,
+    fragmentShader: FOAM_FRAG,
     transparent: true,
-    opacity: 0.2,
-    blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -342,16 +543,41 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
       })
   );
 
-  const drapeGeo = new THREE.ConeGeometry(2.6, 4.4, 5);
-  drapeGeo.rotateX(Math.PI);
-  drapeGeo.scale(1.2, 1.0, 0.55);
-
   const satRockGeo = new THREE.DodecahedronGeometry(1, 0);
   const collarGeo = new THREE.DodecahedronGeometry(1, 0);
   const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-  const tuftGeo = new THREE.ConeGeometry(0.45, 1.35, 4);
+  {
+    const rockCount = rockGeo.getAttribute('position').count;
+    const rockCols = new Float32Array(rockCount * 3);
+    rockCols.fill(1);
+    rockGeo.setAttribute('color', new THREE.BufferAttribute(rockCols, 3));
+  }
+  const shelfRockGeo = rockGeo.clone();
+  {
+    const shelfCount = shelfRockGeo.getAttribute('position').count;
+    const shelfCols = new Float32Array(shelfCount * 3);
+    const shelfCol = new THREE.Color(0x8d765c);
+    for (let i = 0; i < shelfCount; i++) {
+      shelfCols[i * 3] = shelfCol.r;
+      shelfCols[i * 3 + 1] = shelfCol.g;
+      shelfCols[i * 3 + 2] = shelfCol.b;
+    }
+    shelfRockGeo.setAttribute('color', new THREE.BufferAttribute(shelfCols, 3));
+  }
   const relicGeo = new THREE.OctahedronGeometry(1.15, 0);
   relicGeo.scale(0.85, 1.5, 0.85);
+
+  const trunkGeo = new THREE.CylinderGeometry(0.28, 0.58, 4.4, 7);
+  const blossomCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.45, 2.2, 0.2),
+    new THREE.Vector3(-0.15, 4.4, -0.1),
+  ]);
+  const blossomTrunkGeo = new THREE.TubeGeometry(blossomCurve, 7, 0.38, 6, false);
+  const pineCanopyGeo = paintCanopyGeometry(new THREE.SphereGeometry(1, 7, 5), 0x2f6138, 0x6eae58);
+  pineCanopyGeo.scale(1.0, 0.78, 1.0);
+  const leafCanopyGeo = paintCanopyGeometry(new THREE.SphereGeometry(1, 7, 5), 0x3d7340, 0x78b45c);
+  const blossomCanopyGeo = paintCanopyGeometry(new THREE.SphereGeometry(1, 7, 5), 0xe8836f, 0xfcd5c8);
 
   const allMaterials: THREE.Material[] = [
     terrainMat,
@@ -364,36 +590,42 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
     crystalMat,
     poolMat,
     waterfallShaderMat,
-    veilMat,
+    foamMat,
     satTetherMat,
     ...tuftMats,
   ];
   const allGeoms: THREE.BufferGeometry[] = [
-    drapeGeo,
     satRockGeo,
     collarGeo,
     rockGeo,
-    tuftGeo,
+    shelfRockGeo,
     relicGeo,
+    trunkGeo,
+    blossomTrunkGeo,
+    pineCanopyGeo,
+    leafCanopyGeo,
+    blossomCanopyGeo,
   ];
 
   const applyMood = (mood: LightingMood) => {
     const m = LIGHTING_MOODS[mood];
     crystalGlowUniform.value = m.crystalEmissive;
     waterfallShaderMat.uniforms.uGlow.value = m.waterfallGlow;
+    foamMat.uniforms.uGlow.value = m.waterfallGlow;
     poolMat.uniforms.uGlow.value = m.waterfallGlow * 0.9;
-    veilMat.opacity = mood === 'daybreak' ? 0.12 : mood === 'starlight' ? 0.3 : 0.2;
     satTetherMat.opacity = mood === 'daybreak' ? 0.18 : mood === 'starlight' ? 0.42 : 0.3;
   };
 
   const update = (time: number) => {
     waterfallShaderMat.uniforms.uTime.value = time;
+    foamMat.uniforms.uTime.value = time;
     poolMat.uniforms.uTime.value = time;
   };
 
   const dispose = () => {
     allGeoms.forEach((g) => g.dispose());
     allMaterials.forEach((m) => m.dispose());
+    surfaceMaps.dispose();
   };
 
   return {
@@ -407,17 +639,21 @@ export function createMidPolyIslandResources(): MidPolyIslandResources {
     crystalMat,
     poolMat,
     waterfallShaderMat,
-    veilMat,
+    foamMat,
     satTetherMat,
     tuftMats,
     crystalGlowUniform,
     geoms: {
-      drapeGeo,
       satRockGeo,
       collarGeo,
       rockGeo,
-      tuftGeo,
+      shelfRockGeo,
       relicGeo,
+      trunkGeo,
+      blossomTrunkGeo,
+      pineCanopyGeo,
+      leafCanopyGeo,
+      blossomCanopyGeo,
     },
     applyMood,
     update,
@@ -443,7 +679,8 @@ function plateauHeightAt(
 ): number {
   const r = Math.hypot(lx, lz);
   const fbm = fbm2D(lx * 0.045 + seed * 0.17, lz * 0.045 - seed * 0.23, 3) - 0.5;
-  let h = fbm * 4.4;
+  const fine = fbm2D(lx * 0.12 - seed * 0.31, lz * 0.12 + seed * 0.19, 2) - 0.5;
+  let h = fbm * 5.8 + fine * 1.7;
 
   if (hasCrystalKnoll) {
     const backX = -Math.cos(fallAngle) * baseR * 0.34;
@@ -532,12 +769,13 @@ export function buildHeroMidPolyIsland(
 
   const cGrassSun = new THREE.Color(tier === 'horizon' ? 0x5c8b4e : 0x6da14c);
   const cGrassDeep = new THREE.Color(0x4b7838);
-  const cMossLip = new THREE.Color(0x55843c);
+  const cMossLip = new THREE.Color(0x4f7d3a);
   const cDirt = new THREE.Color(0x9b6b49);
-  const cRockLight = new THREE.Color(0xc2aa86);
-  const cRockMid = new THREE.Color(0x9b8262);
-  const cRockDark = new THREE.Color(0x675542);
-  const cRockDeep = new THREE.Color(0x4d4137);
+  const cRockLight = new THREE.Color(0xd2bc98);
+  const cRockMid = new THREE.Color(0xb39874);
+  const cRockDark = new THREE.Color(0x8d765c);
+  const cRockDeep = new THREE.Color(0x746352);
+  const cWetStone = new THREE.Color(0x8f8674);
   const _tmpCol = new THREE.Color();
 
   const spireGrid: Array<Array<THREE.Vector3>> = [];
@@ -582,18 +820,23 @@ export function buildHeroMidPolyIsland(
       const ly = rimH - Math.pow(v, 1.08) * D + yWave;
       ring.push(new THREE.Vector3(lx, ly, lz));
 
-      const strata = Math.sin(v * 26.0 + ribNoise * 4.0) * 0.5 + 0.5;
-      if (v < 0.08) {
-        _tmpCol.copy(cMossLip).lerp(cGrassDeep, v * 4);
-      } else if (v < 0.16) {
-        _tmpCol.copy(cDirt).lerp(cRockMid, (v - 0.08) / 0.08);
-      } else if (v < 0.55) {
-        _tmpCol.copy(cRockMid).lerp(cRockLight, strata * 0.65);
+      const strata = Math.sin(v * 34.0 + ribNoise * 5.0) * 0.5 + 0.5;
+      const mossStreak = smoothstep01(0.42, 0.78, ribNoise + 0.5) * (1 - v);
+      if (v < 0.07) {
+        _tmpCol.copy(cMossLip).lerp(cGrassDeep, v * 5);
+      } else if (v < 0.15) {
+        _tmpCol.copy(cDirt).lerp(cRockMid, (v - 0.07) / 0.08);
+      } else if (v < 0.48) {
+        _tmpCol.copy(cRockMid).lerp(cRockLight, 0.28 + strata * 0.62);
+        _tmpCol.lerp(cMossLip, mossStreak * 0.28);
+      } else if (v < 0.78) {
+        _tmpCol.copy(cRockDark).lerp(cRockMid, strata * 0.55);
+        _tmpCol.lerp(cRockLight, strata * 0.18);
       } else {
-        _tmpCol.copy(cRockDark).lerp(cRockDeep, (v - 0.55) / 0.45);
+        _tmpCol.copy(cRockDeep).lerp(cRockDark, strata * 0.45);
       }
-      const ao = 0.72 + (ribNoise + 0.5) * 0.34;
-      _tmpCol.multiplyScalar(Math.min(1.08, Math.max(0.55, ao)));
+      const ao = 0.78 + (ribNoise + 0.5) * 0.28;
+      _tmpCol.multiplyScalar(Math.min(1.1, Math.max(0.68, ao)));
       cRing.push(_tmpCol.clone());
     }
     spireGrid.push(ring);
@@ -660,11 +903,27 @@ export function buildHeroMidPolyIsland(
       }
       const p = ring[ring.length - 1];
       const nearPool = hasWaterfall && Math.hypot(p.x - poolCX, p.z - poolCZ) < R * 0.44;
+      const hx =
+        plateauHeightAt(p.x + 1.4, p.z, R, waterfallAngle, hasWaterfall, hasGiantCrystal, cfg.seed) -
+        plateauHeightAt(p.x - 1.4, p.z, R, waterfallAngle, hasWaterfall, hasGiantCrystal, cfg.seed);
+      const hz =
+        plateauHeightAt(p.x, p.z + 1.4, R, waterfallAngle, hasWaterfall, hasGiantCrystal, cfg.seed) -
+        plateauHeightAt(p.x, p.z - 1.4, R, waterfallAngle, hasWaterfall, hasGiantCrystal, cfg.seed);
+      const slope = Math.hypot(hx, hz) / 2.8;
+      const dirtPatch = fbm2D(p.x * 0.07 + cfg.seed * 0.2, p.z * 0.07 - 1.7, 2);
+      const rim = Math.hypot(p.x, p.z) / Math.max(1, R);
       if (nearPool && p.y < -0.5) {
-        _tmpCol.setHex(0xcbb38b).lerp(cGrassDeep, 0.25);
+        _tmpCol.copy(cWetStone).lerp(cMossLip, 0.35);
+      } else if (slope > 0.42 || dirtPatch > 0.68) {
+        _tmpCol.copy(cDirt).lerp(cRockMid, Math.min(1, (slope - 0.28) * 1.4));
+        _tmpCol.lerp(cGrassDeep, dirtPatch > 0.68 && slope < 0.42 ? 0.22 : 0.08);
+      } else if (rim > 0.78) {
+        const tint = fbm2D(p.x * 0.09 + 4.1, p.z * 0.09 + 2.3, 2);
+        _tmpCol.copy(cMossLip).lerp(cGrassSun, 0.25 + tint * 0.4);
       } else {
         const tint = fbm2D(p.x * 0.09 + 4.1, p.z * 0.09 + 2.3, 2);
-        _tmpCol.copy(cGrassDeep).lerp(cGrassSun, 0.35 + tint * 0.65);
+        _tmpCol.copy(cGrassDeep).lerp(cGrassSun, 0.28 + tint * 0.72);
+        if (dirtPatch > 0.58) _tmpCol.lerp(cDirt, (dirtPatch - 0.58) * 1.1);
       }
       cRing.push(_tmpCol.clone());
     }
@@ -706,6 +965,23 @@ export function buildHeroMidPolyIsland(
   islandMesh.name = 'IslandRockBody';
   group.add(islandMesh);
 
+  // Broken stone shelves so close cameras read strata instead of a blank underside
+  if (tier !== 'horizon') {
+    const shelfCount = tier === 'hero' ? 5 : 2;
+    for (let i = 0; i < shelfCount; i++) {
+      const theta = (i / shelfCount) * Math.PI * 2 + range(rng, -0.18, 0.18);
+      const ring = Math.min(DEPTH_RINGS - 2, 3 + Math.floor(rng() * (DEPTH_RINGS * 0.45)));
+      const si = Math.floor(((theta / (Math.PI * 2)) * RAD_SEGS + RAD_SEGS) % RAD_SEGS);
+      const anchor = spireGrid[ring][si];
+      const shelf = setShadows(new THREE.Mesh(res.geoms.shelfRockGeo, res.terrainMat));
+      const sc = range(rng, R * 0.07, R * 0.13);
+      shelf.scale.set(sc * range(rng, 0.9, 1.25), sc * range(rng, 0.55, 0.8), sc * range(rng, 0.75, 1.05));
+      shelf.position.copy(anchor).multiplyScalar(1.04);
+      shelf.rotation.set(range(rng, -0.4, 0.4), theta, range(rng, -0.3, 0.3));
+      group.add(shelf);
+    }
+  }
+
   // Hanging sculpted turf-moss drapery wedges along rim
   const drapeCount = tier === 'hero' ? 20 : tier === 'mid' ? 10 : 0;
   for (let i = 0; i < drapeCount; i++) {
@@ -718,11 +994,11 @@ export function buildHeroMidPolyIsland(
     const lx = Math.cos(theta) * rad;
     const lz = Math.sin(theta) * rad;
     const ly = plateauHeightAt(lx, lz, R, waterfallAngle, hasWaterfall, hasGiantCrystal, cfg.seed);
-    const d = new THREE.Mesh(res.geoms.drapeGeo, res.drapeMat);
-    d.position.set(lx, ly - 1.5 * (R / 40), lz);
-    d.rotation.y = -theta + Math.PI / 2;
-    const s = range(rng, 0.72, 1.4) * (R / 42);
-    d.scale.set(s, s * range(rng, 0.85, 1.45), s);
+    const d = new THREE.Mesh(res.geoms.leafCanopyGeo, res.foliageMat);
+    const s = range(rng, 0.9, 1.7) * (R / 42);
+    d.position.set(lx, ly - 0.8 * (R / 40), lz);
+    d.scale.set(s * 1.35, s * 0.72, s * 1.15);
+    d.rotation.set(range(rng, -0.3, 0.2), theta, range(rng, -0.25, 0.25));
     group.add(d);
   }
 
@@ -903,57 +1179,110 @@ export function buildHeroMidPolyIsland(
     const lipX = fallDirX * lipDist;
     const lipZ = fallDirZ * lipDist;
     const lipY = poolY - 0.15;
-
-    const W_SEGS = tier === 'hero' ? 12 : 6;
-    const V_SEGS = tier === 'hero' ? 24 : 12;
-    const wfPos: number[] = [];
-    const wfUV: number[] = [];
-    const wfIdx: number[] = [];
     const halfWF = waterfallWidth * 0.5;
+    const strandCount = tier === 'hero' ? 3 : tier === 'mid' ? 2 : 1;
+    const W_SEGS = tier === 'hero' ? 6 : 4;
+    const V_SEGS = tier === 'hero' ? 28 : 14;
+    const thickness = Math.max(1.6, waterfallWidth * 0.11);
 
-    for (let iv = 0; iv <= V_SEGS; iv++) {
-      const v = iv / V_SEGS;
+    const fallSample = (u: number, v: number) => {
       const fallProgress = 1 - v;
       const outDist =
         fallProgress < 0.18
           ? Math.sin((fallProgress / 0.18) * (Math.PI * 0.5)) * (R * 0.18)
           : R * 0.18 + (fallProgress - 0.18) * (R * 0.1);
       const yOffset = -Math.pow(fallProgress, 1.38) * waterfallDrop;
-      for (let iu = 0; iu <= W_SEGS; iu++) {
-        const u = iu / W_SEGS;
-        const across = (u - 0.5) * halfWF * 2 * (1 + fallProgress * 0.16);
-        const bow = Math.sin(u * Math.PI) * 1.4;
-        wfPos.push(across, yOffset, outDist + bow);
-        wfUV.push(u, v);
-      }
-      if (iv < V_SEGS) {
-        const rA = iv * (W_SEGS + 1);
-        const rB = (iv + 1) * (W_SEGS + 1);
-        for (let iu = 0; iu < W_SEGS; iu++) {
-          wfIdx.push(rA + iu, rA + iu + 1, rB + iu, rA + iu + 1, rB + iu + 1, rB + iu);
+      const across = (u - 0.5) * halfWF * 2 * (1 + fallProgress * 0.16);
+      const bow = Math.sin(u * Math.PI) * 1.4;
+      return { x: across, y: yOffset, z: outDist + bow, fallProgress };
+    };
+
+    const strandU = (strand: number, localU: number, fallProgress: number) => {
+      if (strandCount === 1) return localU;
+      const gap = 0.04 + 0.16 * Math.sin(Math.min(1, fallProgress / 0.82) * Math.PI);
+      const usable = 1 - gap * (strandCount - 1);
+      const width = usable / strandCount;
+      return strand * (width + gap) + localU * width;
+    };
+
+    const fallGroup = new THREE.Group();
+    fallGroup.position.set(lipX, lipY, lipZ);
+    fallGroup.rotation.y = Math.atan2(fallDirX, fallDirZ);
+    group.add(fallGroup);
+
+    for (let strand = 0; strand < strandCount; strand++) {
+      const wfPos: number[] = [];
+      const wfUV: number[] = [];
+      const wfIdx: number[] = [];
+      const row = W_SEGS + 1;
+      for (let iv = 0; iv <= V_SEGS; iv++) {
+        const v = iv / V_SEGS;
+        for (let iu = 0; iu <= W_SEGS; iu++) {
+          const localU = iu / W_SEGS;
+          const u = strandU(strand, localU, 1 - v);
+          const p = fallSample(u, v);
+          const thick = thickness * (0.72 + 0.28 * Math.sin(localU * Math.PI));
+          const frontZ = p.z + thick * 0.45;
+          wfPos.push(p.x, p.y, frontZ, p.x, p.y, frontZ - thick);
+          wfUV.push(localU, v, localU, v);
         }
       }
+      for (let iv = 0; iv < V_SEGS; iv++) {
+        for (let iu = 0; iu < W_SEGS; iu++) {
+          const a = (iv * row + iu) * 2;
+          const b = a + 2;
+          const c = ((iv + 1) * row + iu) * 2;
+          const d = c + 2;
+          wfIdx.push(a, b, c, b, d, c);
+          wfIdx.push(a + 1, c + 1, b + 1, b + 1, c + 1, d + 1);
+        }
+      }
+      for (let iv = 0; iv < V_SEGS; iv++) {
+        const left = iv * row * 2;
+        const leftN = (iv + 1) * row * 2;
+        const right = (iv * row + W_SEGS) * 2;
+        const rightN = ((iv + 1) * row + W_SEGS) * 2;
+        wfIdx.push(left, leftN, left + 1, left + 1, leftN, leftN + 1);
+        wfIdx.push(right, right + 1, rightN, right + 1, rightN + 1, rightN);
+      }
+      const wfGeo = trackGeo(new THREE.BufferGeometry());
+      wfGeo.setAttribute('position', new THREE.Float32BufferAttribute(wfPos, 3));
+      wfGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wfUV, 2));
+      wfGeo.setIndex(wfIdx);
+      wfGeo.computeVertexNormals();
+      const wfMesh = new THREE.Mesh(wfGeo, res.waterfallShaderMat);
+      wfMesh.renderOrder = 2;
+      animatedNodes.push(wfMesh);
+      fallGroup.add(wfMesh);
     }
-    const wfGeo = trackGeo(new THREE.BufferGeometry());
-    wfGeo.setAttribute('position', new THREE.Float32BufferAttribute(wfPos, 3));
-    wfGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wfUV, 2));
-    wfGeo.setIndex(wfIdx);
-    const wfMesh = new THREE.Mesh(wfGeo, res.waterfallShaderMat);
-    wfMesh.position.set(lipX, lipY, lipZ);
-    wfMesh.rotation.y = Math.atan2(fallDirX, fallDirZ);
-    wfMesh.renderOrder = 2;
-    animatedNodes.push(wfMesh);
-    group.add(wfMesh);
 
-    if (tier !== 'horizon') {
-      const veilMesh = new THREE.Mesh(wfGeo, res.veilMat);
-      veilMesh.position.set(lipX, lipY, lipZ);
-      veilMesh.rotation.y = Math.atan2(fallDirX, fallDirZ);
-      veilMesh.scale.set(1.24, 1.0, 1.25);
-      veilMesh.renderOrder = 1;
-      animatedNodes.push(veilMesh);
-      group.add(veilMesh);
-    }
+    const lipFoamGeo = trackGeo(new THREE.PlaneGeometry(waterfallWidth * 1.18, Math.max(3.2, R * 0.08), 8, 2));
+    const lipFoam = new THREE.Mesh(lipFoamGeo, res.foamMat);
+    lipFoam.rotation.x = -Math.PI * 0.42;
+    lipFoam.position.set(0, 0.35, R * 0.03);
+    lipFoam.renderOrder = 3;
+    animatedNodes.push(lipFoam);
+    fallGroup.add(lipFoam);
+
+    const plunge = fallSample(0.5, 0);
+    const splashRadius = waterfallWidth * (tier === 'horizon' ? 0.58 : 0.86);
+    const splashGeo = trackGeo(new THREE.CircleGeometry(splashRadius, tier === 'hero' ? 28 : 16));
+    splashGeo.rotateX(-Math.PI / 2);
+    const splashPool = new THREE.Mesh(splashGeo, res.poolMat);
+    splashPool.position.set(plunge.x, plunge.y - 0.6, plunge.z + thickness * 0.45);
+    splashPool.renderOrder = 2;
+    animatedNodes.push(splashPool);
+    fallGroup.add(splashPool);
+
+    const foamRingGeo = trackGeo(
+      new THREE.RingGeometry(splashRadius * 0.62, splashRadius * 1.08, tier === 'hero' ? 28 : 16)
+    );
+    foamRingGeo.rotateX(-Math.PI / 2);
+    const foamRing = new THREE.Mesh(foamRingGeo, res.foamMat);
+    foamRing.position.set(plunge.x, plunge.y - 0.35, plunge.z + thickness * 0.45);
+    foamRing.renderOrder = 3;
+    animatedNodes.push(foamRing);
+    fallGroup.add(foamRing);
 
     lipWorld = new THREE.Vector3(
       cfg.x + lipX + fallDirX * R * 0.14,
@@ -1023,82 +1352,100 @@ export function buildHeroMidPolyIsland(
     group.add(shrineGroup);
   }
 
-  // --- 7. Lush Stylized Mid-Poly Trees (Windswept Alpine Pines & Cloud-Canopy Cherry Blossoms) ---
+  // --- 7. Shared mid-poly tree kit: trunk, layered canopy, pine / broadleaf / blossom silhouettes ---
+  const addCanopy = (
+    tree: THREE.Group,
+    geo: THREE.BufferGeometry,
+    scale: number,
+    x: number,
+    y: number,
+    z: number,
+    sx: number,
+    sy: number,
+    sz: number
+  ) => {
+    const lobe = setShadows(new THREE.Mesh(geo, res.foliageMat));
+    lobe.position.set(x * scale, y * scale, z * scale);
+    lobe.scale.set(sx * scale, sy * scale, sz * scale);
+    lobe.rotation.set(range(rng, -0.25, 0.25), range(rng, 0, Math.PI * 2), range(rng, -0.2, 0.2));
+    tree.add(lobe);
+  };
+
   const buildPineTree = (scale: number) => {
     const t = new THREE.Group();
-    const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.32 * scale, 0.62 * scale, 4.4 * scale, 6));
-    const trunk = setShadows(new THREE.Mesh(trunkGeo, res.barkMat));
+    const trunk = setShadows(new THREE.Mesh(res.geoms.trunkGeo, res.barkMat));
     trunk.position.y = 2.0 * scale;
+    trunk.scale.setScalar(scale);
     t.add(trunk);
 
-    const pineTones = [0x2f6138, 0x3b7640, 0x4c8d48, 0x62a352];
-    const tiers = tier === 'hero' ? 4 : tier === 'mid' ? 3 : 2;
+    const tiers = tier === 'hero' ? 5 : tier === 'mid' ? 4 : 3;
     for (let ti = 0; ti < tiers; ti++) {
       const f = ti / Math.max(1, tiers - 1);
-      const tierGeo = new THREE.ConeGeometry((2.7 - f * 1.45) * scale, (3.2 - f * 0.8) * scale, tier === 'horizon' ? 5 : 7);
-      const cTop = new THREE.Color(pineTones[Math.min(3, ti + 1)]);
-      const cBot = new THREE.Color(pineTones[ti]);
-      const pAttr = tierGeo.getAttribute('position');
-      const cols = new Float32Array(pAttr.count * 3);
-      for (let k = 0; k < pAttr.count; k++) {
-        const yy = pAttr.getY(k);
-        _tmpCol.copy(cBot).lerp(cTop, Math.max(0, Math.min(1, yy / (2.5 * scale) + 0.5)));
-        cols[k * 3] = _tmpCol.r;
-        cols[k * 3 + 1] = _tmpCol.g;
-        cols[k * 3 + 2] = _tmpCol.b;
-      }
-      tierGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-      trackGeo(tierGeo);
+      const rad = 2.85 - f * 1.35;
+      addCanopy(
+        t,
+        res.geoms.pineCanopyGeo,
+        scale,
+        range(rng, -0.1, 0.1),
+        3.2 + ti * (tier === 'horizon' ? 1.35 : 1.05),
+        range(rng, -0.1, 0.1),
+        rad,
+        1.35 - f * 0.1,
+        rad * range(rng, 0.94, 1.06)
+      );
+    }
+    return t;
+  };
 
-      const cone = setShadows(new THREE.Mesh(tierGeo, res.foliageMat));
-      cone.position.y = (3.4 + ti * (tier === 'horizon' ? 2.4 : 1.75)) * scale;
-      cone.rotation.y = ti * 0.45 + range(rng, -0.2, 0.2);
-      cone.rotation.z = range(rng, -0.05, 0.05);
-      t.add(cone);
+  const buildBroadleafTree = (scale: number) => {
+    const t = new THREE.Group();
+    const trunk = setShadows(new THREE.Mesh(res.geoms.trunkGeo, res.barkMat));
+    trunk.position.y = 2.15 * scale;
+    trunk.scale.set(scale * 1.05, scale * 1.08, scale * 1.05);
+    t.add(trunk);
+
+    const lobes: Array<[number, number, number, number]> =
+      tier === 'hero'
+        ? [
+            [0, 5.15, 0, 2.55],
+            [-1.55, 4.75, 0.75, 1.9],
+            [1.5, 4.9, -0.7, 1.95],
+            [0.2, 6.05, 0.3, 1.7],
+            [-0.45, 5.05, -1.3, 1.65],
+          ]
+        : [
+            [0, 5.0, 0, 2.25],
+            [-1.2, 4.65, 0.55, 1.65],
+            [1.15, 4.75, -0.45, 1.7],
+          ];
+    for (const [ox, oy, oz, rad] of lobes) {
+      addCanopy(t, res.geoms.leafCanopyGeo, scale, ox, oy, oz, rad, rad * 0.86, rad * 0.98);
     }
     return t;
   };
 
   const buildBlossomTree = (scale: number) => {
     const t = new THREE.Group();
-    const trunkCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0.45 * scale, 2.2 * scale, 0.2 * scale),
-      new THREE.Vector3(-0.15 * scale, 4.4 * scale, -0.1 * scale),
-    ]);
-    const trunkGeo = trackGeo(new THREE.TubeGeometry(trunkCurve, 6, 0.42 * scale, 6, false));
-    t.add(setShadows(new THREE.Mesh(trunkGeo, res.barkMat)));
+    const trunk = setShadows(new THREE.Mesh(res.geoms.blossomTrunkGeo, res.barkMat));
+    trunk.scale.setScalar(scale);
+    t.add(trunk);
 
-    const blossomTones = [0xf4a28f, 0xf8beb0, 0xe8836f, 0xfcd5c8];
-    const allOffsets: Array<[number, number, number, number]> = [
-      [0, 5.2, 0, 2.35],
-      [-1.7, 4.6, 0.9, 1.75],
-      [1.6, 4.8, -0.8, 1.85],
-      [0.4, 6.2, 0.4, 1.6],
-      [-0.8, 5.1, -1.5, 1.45],
-    ];
-    const clusterOffsets = tier === 'hero' ? allOffsets : allOffsets.slice(0, 3);
-    for (let i = 0; i < clusterOffsets.length; i++) {
-      const [ox, oy, oz, rad] = clusterOffsets[i];
-      const lobeGeo = new THREE.IcosahedronGeometry(rad * scale, 1);
-      const col = new THREE.Color(blossomTones[i % blossomTones.length]);
-      const pAttr = lobeGeo.getAttribute('position');
-      const cols = new Float32Array(pAttr.count * 3);
-      for (let k = 0; k < pAttr.count; k++) {
-        const yN = Math.max(0, Math.min(1, (pAttr.getY(k) / (rad * scale)) * 0.5 + 0.5));
-        _tmpCol.copy(col).multiplyScalar(0.84 + yN * 0.24);
-        cols[k * 3] = _tmpCol.r;
-        cols[k * 3 + 1] = _tmpCol.g;
-        cols[k * 3 + 2] = _tmpCol.b;
-      }
-      lobeGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-      trackGeo(lobeGeo);
-
-      const lobe = setShadows(new THREE.Mesh(lobeGeo, res.foliageMat));
-      lobe.position.set(ox * scale, oy * scale, oz * scale);
-      lobe.scale.set(1.15, 0.78, 1.08);
-      lobe.rotation.set(range(rng, 0, 1), range(rng, 0, 6), range(rng, 0, 1));
-      t.add(lobe);
+    const lobes: Array<[number, number, number, number]> =
+      tier === 'hero'
+        ? [
+            [0, 5.25, 0, 2.2],
+            [-1.65, 4.65, 0.85, 1.65],
+            [1.55, 4.85, -0.75, 1.75],
+            [0.35, 6.2, 0.4, 1.5],
+            [-0.75, 5.15, -1.45, 1.4],
+          ]
+        : [
+            [0, 5.1, 0, 1.95],
+            [-1.3, 4.6, 0.7, 1.45],
+            [1.25, 4.75, -0.6, 1.5],
+          ];
+    for (const [ox, oy, oz, rad] of lobes) {
+      addCanopy(t, res.geoms.blossomCanopyGeo, scale, ox, oy, oz, rad * 1.08, rad * 0.74, rad);
     }
     return t;
   };
@@ -1114,10 +1461,15 @@ export function buildHeroMidPolyIsland(
     if (hasGiantCrystal && Math.hypot(tx - crystalCenterX, tz - crystalCenterZ) < R * 0.32) continue;
     if (hasRuins && tier === 'hero' && Math.hypot(tx - shrineX, tz - shrineZ) < R * 0.3) continue;
     const ty = plateauHeightAt(tx, tz, R, waterfallAngle, hasWaterfall, hasGiantCrystal, cfg.seed);
-    const isBlossom = tier !== 'horizon' && placedTrees % 3 === 1;
+    const variant = placedTrees % 3;
     const baseTreeScale = R / 42;
     const sc = range(rng, 0.95, 1.55) * baseTreeScale;
-    const tree = isBlossom ? buildBlossomTree(sc) : buildPineTree(sc);
+    const tree =
+      tier !== 'horizon' && variant === 1
+        ? buildBlossomTree(sc)
+        : tier !== 'horizon' && variant === 2
+          ? buildBroadleafTree(sc)
+          : buildPineTree(sc);
     tree.position.set(tx, ty - 0.35, tz);
     tree.rotation.y = rng() * Math.PI * 2;
     group.add(tree);
@@ -1134,10 +1486,10 @@ export function buildHeroMidPolyIsland(
       if (hasWaterfall && Math.hypot(gx - poolCX, gz - poolCZ) < R * 0.35) continue;
       const gy = plateauHeightAt(gx, gz, R, waterfallAngle, hasWaterfall, hasGiantCrystal, cfg.seed);
       const mat = pick(rng, res.tuftMats);
-      const tuft = new THREE.Mesh(res.geoms.tuftGeo, mat);
-      const sc = range(rng, 0.7, 1.5) * (R / 42);
-      tuft.position.set(gx, gy + 0.3 * sc, gz);
-      tuft.scale.setScalar(sc);
+      const tuft = new THREE.Mesh(res.geoms.leafCanopyGeo, mat);
+      const sc = range(rng, 0.55, 1.15) * (R / 42);
+      tuft.position.set(gx, gy + 0.25 * sc, gz);
+      tuft.scale.set(sc * 1.1, sc * 0.55, sc);
       tuft.rotation.set(range(rng, -0.2, 0.2), rng() * 6, range(rng, -0.2, 0.2));
       group.add(tuft);
     }

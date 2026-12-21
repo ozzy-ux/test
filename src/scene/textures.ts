@@ -703,3 +703,133 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     },
   };
 }
+
+export interface IslandSurfaceTextures {
+  grassAlbedo: THREE.CanvasTexture;
+  grassNormal: THREE.CanvasTexture;
+  grassRoughness: THREE.CanvasTexture;
+  rockAlbedo: THREE.CanvasTexture;
+  rockNormal: THREE.CanvasTexture;
+  rockRoughness: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+/**
+ * Tileable grass and island-stone PBR sets. Albedo stays near white so island
+ * vertex colors keep the large grass, dirt, and rock regions, while the maps
+ * add the same kind of grain, strata, and roughness breakup as the road stone.
+ */
+export function createIslandSurfaceTextures(maxAnisotropy = 8): IslandSurfaceTextures {
+  const size = 512;
+
+  const grassAlbedoCanvas = document.createElement('canvas');
+  grassAlbedoCanvas.width = size;
+  grassAlbedoCanvas.height = size;
+  const gCtx = grassAlbedoCanvas.getContext('2d')!;
+  const gImg = gCtx.createImageData(size, size);
+
+  const grassRoughCanvas = document.createElement('canvas');
+  grassRoughCanvas.width = size;
+  grassRoughCanvas.height = size;
+  const gRCtx = grassRoughCanvas.getContext('2d')!;
+  const gRImg = gRCtx.createImageData(size, size);
+  const grassHeight = new Float32Array(size * size);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const clump = tileableNoise(u * 7.0, v * 7.0, 7);
+      const fine = tileableNoise(u * 28.0 + 3.1, v * 28.0 - 1.7, 28);
+      const blade = tileableNoise(u * 46.0, v * 11.0 + 8.0, 46);
+      const dry = smoothstep(0.58, 0.86, tileableNoise(u * 4.0 - 2.0, v * 4.0 + 5.0, 4));
+      const shade = 0.78 + clump * 0.16 + fine * 0.08;
+      const r = (196 + dry * 28 + blade * 10) * shade;
+      const g = (214 + clump * 18 - dry * 22) * shade;
+      const b = (168 + fine * 12 - dry * 18) * shade;
+      const i = (y * size + x) * 4;
+      gImg.data[i] = clampByte(r);
+      gImg.data[i + 1] = clampByte(g);
+      gImg.data[i + 2] = clampByte(b);
+      gImg.data[i + 3] = 255;
+      const rough = clampByte((0.78 + (1 - clump) * 0.14 + dry * 0.06) * 255);
+      gRImg.data[i] = gRImg.data[i + 1] = gRImg.data[i + 2] = rough;
+      gRImg.data[i + 3] = 255;
+      grassHeight[y * size + x] = clump * 0.62 + fine * 0.24 + blade * 0.14;
+    }
+  }
+  gCtx.putImageData(gImg, 0, 0);
+  gRCtx.putImageData(gRImg, 0, 0);
+  const grassNormalCanvas = buildNormalCanvasFromHeight(grassHeight, size, size, 3.2);
+
+  const rockAlbedoCanvas = document.createElement('canvas');
+  rockAlbedoCanvas.width = size;
+  rockAlbedoCanvas.height = size;
+  const rCtx = rockAlbedoCanvas.getContext('2d')!;
+  const rImg = rCtx.createImageData(size, size);
+
+  const rockRoughCanvas = document.createElement('canvas');
+  rockRoughCanvas.width = size;
+  rockRoughCanvas.height = size;
+  const rRCtx = rockRoughCanvas.getContext('2d')!;
+  const rRImg = rRCtx.createImageData(size, size);
+  const rockHeight = new Float32Array(size * size);
+  const rockRng = createSeededRandom(7711);
+  const strataTint = new Float32Array(10);
+  for (let i = 0; i < strataTint.length; i++) strataTint[i] = (rockRng() - 0.5) * 18;
+
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const warp = tileableNoise(u * 3.0 + 1.7, v * 3.0 - 0.8, 3);
+      const grain = tileableNoise(u * 14.0, v * 14.0, 14);
+      const broad = tileableNoise(u * 5.0 + warp, v * 4.0, 5);
+      const crackNoise = tileableNoise(u * 6.0 + warp * 1.4, v * 2.2, 6);
+      const crack = smoothstep(0.47, 0.5, Math.abs(crackNoise - 0.5));
+      const bandWarp = v * 6.0 + warp * 0.85 + broad * 0.35;
+      const bandF = bandWarp - Math.floor(bandWarp);
+      const seam = Math.min(bandF, 1 - bandF);
+      const ledge = smoothstep(0.0, 0.08, seam);
+      const pit = tileableNoise(u * 28.0 + 4.0, v * 28.0, 28);
+      const tone = 0.78 + grain * 0.1 + broad * 0.08 + ledge * 0.05 - crack * 0.12 - (1 - pit) * 0.03;
+      const warm = strataTint[Math.floor(bandWarp) % strataTint.length];
+      const i = (y * size + x) * 4;
+      rImg.data[i] = clampByte((214 + warm) * tone);
+      rImg.data[i + 1] = clampByte((198 + warm * 0.7) * tone);
+      rImg.data[i + 2] = clampByte((172 + warm * 0.35) * tone);
+      rImg.data[i + 3] = 255;
+      const rough = clampByte((0.74 + crack * 0.12 + (1 - grain) * 0.06) * 255);
+      rRImg.data[i] = rRImg.data[i + 1] = rRImg.data[i + 2] = rough;
+      rRImg.data[i + 3] = 255;
+      rockHeight[y * size + x] = ledge * 0.28 + grain * 0.22 + broad * 0.2 + pit * 0.08 - crack * 0.22;
+    }
+  }
+  rCtx.putImageData(rImg, 0, 0);
+  rRCtx.putImageData(rRImg, 0, 0);
+  const rockNormalCanvas = buildNormalCanvasFromHeight(rockHeight, size, size, 4.6);
+
+  const grassAlbedo = configureTexture(new THREE.CanvasTexture(grassAlbedoCanvas), true, maxAnisotropy);
+  const grassNormal = configureTexture(new THREE.CanvasTexture(grassNormalCanvas), false, maxAnisotropy);
+  const grassRoughness = configureTexture(new THREE.CanvasTexture(grassRoughCanvas), false, maxAnisotropy);
+  const rockAlbedo = configureTexture(new THREE.CanvasTexture(rockAlbedoCanvas), true, maxAnisotropy);
+  const rockNormal = configureTexture(new THREE.CanvasTexture(rockNormalCanvas), false, maxAnisotropy);
+  const rockRoughness = configureTexture(new THREE.CanvasTexture(rockRoughCanvas), false, maxAnisotropy);
+
+  return {
+    grassAlbedo,
+    grassNormal,
+    grassRoughness,
+    rockAlbedo,
+    rockNormal,
+    rockRoughness,
+    dispose: () => {
+      grassAlbedo.dispose();
+      grassNormal.dispose();
+      grassRoughness.dispose();
+      rockAlbedo.dispose();
+      rockNormal.dispose();
+      rockRoughness.dispose();
+    },
+  };
+}
